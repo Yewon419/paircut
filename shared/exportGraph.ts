@@ -139,6 +139,17 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
   if (duration <= 0) throw new Error('timeline is empty');
   const { width: W, height: H } = outputSize(project, height);
   const fps = project.fps;
+  /**
+   * Shown on output frame n when from <= n/fps < to, as in the preview. The bounds sit half a frame before the first
+   * and past the last such frame, so 4-decimal rounding of a start like 401/30 cannot drop the clip's first frame.
+   */
+  const firstFrame = (s: number) => Math.ceil(s * fps - 1e-6);
+  const onScreen = (from: number, to: number) =>
+    `between(t,${num((firstFrame(from) - 0.5) / fps)},${num((firstFrame(to) - 0.5) / fps)})`;
+  /** Puts a stream's first frame on its start frame; setpts truncates, so 24.7333/TB alone lands a frame early. */
+  const startAt = (s: number) => `setpts=PTS-STARTPTS+${firstFrame(s)}/(${fps}*TB)`;
+  /** ffmpeg's fps filter stops at the last source frame's start, a frame short of the clip; overlay cuts the rest. */
+  const TAIL_PAD = 2 / fps;
 
   const inputArgs: string[] = [];
   const filters: string[] = [];
@@ -242,7 +253,7 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
     const out = `o${overlayCount++}`;
     filters.push(
       `[${base}][${label}]overlay=x='${x}':y='${y}':eof_action=pass${overlayFormat}:` +
-        `enable='between(t,${num(from)},${num(to - 0.0001)})*(${when})'[${out}]`,
+        `enable='${onScreen(from, to)}*(${when})'[${out}]`,
     );
     base = out;
   };
@@ -254,7 +265,7 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
    */
   const backdrop = (label: string, x: string, y: string, from: number, to: number, effect: BackdropEffect) => {
     const n = overlayCount++;
-    const on = `enable='between(t,${num(from)},${num(to - 0.0001)})'`;
+    const on = `enable='${onScreen(from, to)}'`;
     filters.push(`color=c=black@0:s=${W}x${H}:r=${fps}:d=${num(duration)},format=rgba[cv${n}]`);
     const masked = `[cv${n}][${label}]overlay=x='${x}':y='${y}':eof_action=pass:format=auto:${on},format=rgba`;
     filters.push(`[${base}]format=gbrp,split[b${n}][f${n}]`);
@@ -353,7 +364,7 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
           }
           if (clip.anim !== 'none' && !isIntroAnim(clip.anim)) chain.push(`fade=t=in:st=0:d=${ANIM_IN}:alpha=1`);
           if (clip.anim !== 'none') chain.push(`fade=t=out:st=${num(Math.max(0, dur - ANIM_OUT))}:d=${ANIM_OUT}:alpha=1`);
-          chain.push(`setpts=PTS-STARTPTS+${num(clip.start)}/TB`);
+          chain.push(startAt(clip.start));
           const label = `t${idx}`;
           filters.push(`[${idx}:v]${chain.join(',')}[${label}]`);
           return label;
@@ -403,10 +414,8 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
         const decoder = asset.alpha ? ['-c:v', asset.alpha === 'vp9' ? 'libvpx-vp9' : 'libvpx'] : [];
         inputArgs.push('-ss', num(clip.in - lead), '-t', num(clip.out - clip.in + lead + tail), ...decoder, '-i', asset.path);
         const holdStart = pre - lead / clip.speed;
-        const holdEnd = post - tail / clip.speed;
-        if (holdStart > 1e-4 || holdEnd > 1e-4) {
-          hold = `tpad=start_mode=clone:start_duration=${num(holdStart)}:stop_mode=clone:stop_duration=${num(holdEnd)},`;
-        }
+        const holdEnd = Math.max(0, post - tail / clip.speed) + TAIL_PAD;
+        hold = `tpad=start_mode=clone:start_duration=${num(Math.max(0, holdStart))}:stop_mode=clone:stop_duration=${num(holdEnd)},`;
       }
       if (!track.hidden && clip.keys && hasKeys(clip)) {
         // Keyframed: cropped and graded at source size, then scaled every frame; overlay places each frame by its
@@ -429,7 +438,7 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
         filters.push(
           `[${idx}:v]${retime}fps=${fps},${hold}${clip.flipX ? 'hflip,' : ''}${crop}${grade(clip, even2(asset.width * keepW), even2(asset.height * keepH), asset.width, asset.height)}` +
             `scale=w='${size(asset.width * cover * keepW)}':h='${size(asset.height * cover * keepH)}':eval=frame:flags=bicubic,` +
-            `setsar=1,format=yuva420p,${fade}setpts=PTS-STARTPTS+${num(span.from)}/TB[${label}]`,
+            `setsar=1,format=yuva420p,${fade}${startAt(span.from)}[${label}]`,
         );
         const u = `(t-${num(clip.start)})`;
         const s = keyExpr(keys, 'scale', u);
@@ -445,7 +454,7 @@ function buildPlan(project: Project, height: number, textLayers: TextLayer[], gr
         const crop = hasCrop(clip.crop) ? `crop=${b.w}:${b.h}:${b.x}:${b.y},` : '';
         filters.push(
           `[${idx}:v]${retime}fps=${fps},${hold}scale=${r.w}:${r.h}:flags=bicubic,setsar=1,${clip.flipX ? 'hflip,' : ''}${crop}${grade(clip, b.w, b.h, r.w, r.h)}format=yuva420p,` +
-            `${fade}setpts=PTS-STARTPTS+${num(span.from)}/TB[${label}]`,
+            `${fade}${startAt(span.from)}[${label}]`,
         );
         overlay(label, String(r.x + b.x), String(r.y + b.y), span.from, span.to);
       }

@@ -470,13 +470,17 @@ class Compositor {
     let src: CanvasImageSource = pic;
     let srcW = pic instanceof HTMLImageElement ? pic.naturalWidth : pic instanceof HTMLVideoElement ? pic.videoWidth : pic.width;
     let srcH = pic instanceof HTMLImageElement ? pic.naturalHeight : pic instanceof HTMLVideoElement ? pic.videoHeight : pic.height;
+    /** Top of the picture inside src: a graded picture sits in a box of the grader's shared canvas. */
+    let srcY = 0;
     if (!isNeutral(clip.color)) {
       const fit = Math.min(1, GRADE_MAX_PX / Math.max(r.w, r.h));
       srcW = Math.round(r.w * fit);
       srcH = Math.round(r.h * fit);
       // The grade works on the unmirrored picture, where the crop's left and right edges trade places.
       const crop = clip.flipX ? { ...clip.crop, l: clip.crop.r, r: clip.crop.l } : clip.crop;
-      src = grader.apply(pic, srcW, srcH, clip.color, crop);
+      const graded = grader.apply(pic, srcW, srcH, clip.color, crop);
+      src = graded.canvas;
+      srcY = graded.y;
     }
     if (clip.flipX) {
       ctx.save();
@@ -484,14 +488,14 @@ class Compositor {
       ctx.scale(-1, 1);
     }
     if (!hasCrop(clip.crop)) {
-      ctx.drawImage(src, r.x, r.y, r.w, r.h);
+      ctx.drawImage(src, 0, srcY, srcW, srcH, r.x, r.y, r.w, r.h);
     } else {
       const b = cropBox(r, clip.crop);
       // Mirrored, the box seen at b.x comes from the far side of the source.
       const bx = clip.flipX ? r.w - b.x - b.w : b.x;
       const sx = srcW / r.w;
       const sy = srcH / r.h;
-      ctx.drawImage(src, bx * sx, b.y * sy, b.w * sx, b.h * sy, r.x + bx, r.y + b.y, b.w, b.h);
+      ctx.drawImage(src, bx * sx, srcY + b.y * sy, b.w * sx, b.h * sy, r.x + bx, r.y + b.y, b.w, b.h);
     }
     if (clip.flipX) ctx.restore();
   }

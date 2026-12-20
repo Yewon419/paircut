@@ -851,7 +851,7 @@ function MediaPanel({ project, clip, visual }: { project: Project; clip: Clip; v
               </button>
             ))}
           </div>
-          <p className="hint">길이가 바뀌면 같은 트랙 뒤 클립이 따라 움직여요. 소리는 음높이를 유지해요.</p>
+          <p className="hint">길어져서 뒤 클립에 닿으면 닿은 클립만 밀려나요. 소리는 음높이를 유지해요.</p>
         </div>
       )}
       {visual && <DissolveControls project={project} clip={clip} />}

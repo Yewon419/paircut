@@ -152,7 +152,7 @@ export const EditOp = z.discriminatedUnion('op', [
     volume: z.number().min(0).max(2).optional(),
     fadeIn: sec.optional(),
     fadeOut: sec.optional(),
-    speed: z.number().min(0.5).max(2).optional().describe('later clips on the track shift with it'),
+    speed: z.number().min(0.5).max(2).optional().describe('a longer clip pushes only the later clips it runs into; a shorter one leaves them in place'),
     dissolve: z.number().min(0).max(2).optional().describe('cross dissolve from the clip just before on the same video track, centered on the cut; 0 = hard cut'),
     scale: z.number().min(0.1).max(4).optional(),
     x: z.number().min(-1).max(1).optional(),

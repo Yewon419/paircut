@@ -303,14 +303,20 @@ class Grader {
     return target;
   }
 
-  /** Returns a canvas holding `source` graded at w x h, the vignette fitted to the crop. Valid until the next call. */
-  apply(source: TexImageSource, w: number, h: number, color: ClipColor, crop: ClipCrop): HTMLCanvasElement {
+  /**
+   * Grades `source` at w x h, the vignette fitted to the crop, into the w x h box at (0, y) of the returned canvas.
+   * The canvas only ever grows: resizing it reallocates the GPU buffer, and layers of different sizes would do that
+   * several times a frame. Valid until the next call.
+   */
+  apply(source: TexImageSource, w: number, h: number, color: ClipColor, crop: ClipCrop): { canvas: HTMLCanvasElement; y: number } {
     const gl = this.context();
     const prog = this.programs as Programs;
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
+    if (this.canvas.width < w || this.canvas.height < h) {
+      this.canvas.width = Math.max(this.canvas.width, w);
+      this.canvas.height = Math.max(this.canvas.height, h);
     }
+    // GL rows count from the bottom, so the viewport at the origin is the canvas's bottom-left box.
+    const out = { canvas: this.canvas, y: this.canvas.height - h };
     gl.viewport(0, 0, w, h);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
@@ -332,7 +338,7 @@ class Grader {
     let cur: Input = { tex: this.srcTex as WebGLTexture, flip: true };
     if (plan.noise === 0 && !plan.definition && !plan.sharpness && !plan.blur && !plan.glow && !plan.halation && !plan.star) {
       lutPass(cur, null, useLut, true);
-      return this.canvas;
+      return out;
     }
     this.ensureTargets(gl, w, h);
     const combine = (a: Input, b: Input, k: number, screen = false, gain = 1, keep: Input = a): Input =>
@@ -381,7 +387,7 @@ class Grader {
       cur = combine(cur, line(lit, taps, [0, 1 / h], cur), amount, true, gain);
     }
     lutPass(cur, null, false, true);
-    return this.canvas;
+    return out;
   }
 }
 

@@ -134,6 +134,45 @@ async function checkDissolve(f, base, dir) {
   }
 }
 
+/**
+ * Back-to-back cuts on frame times that 4-decimal rounding pushes past their frame (41/30 -> 1.3667) or truncation
+ * pulls a frame early (74/30), a 24fps source, and a 0.9x clip that runs to its source's end: no output frame may
+ * fall between two clips.
+ */
+async function checkCutFrames(f, base, dir) {
+  ff(['-f', 'lavfi', '-i', 'color=c=green:s=320x568:r=24:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f('g24.mp4')]);
+  const split = await importMedia(f('split.mp4'), join(dir, 'cache'));
+  const g24 = await importMedia(f('g24.mp4'), join(dir, 'cache'));
+  const T = { scale: 1, x: 0, y: 0 };
+  const M = MEDIA_CLIP_DEFAULTS;
+  const a = 41 / 30;
+  const b = 74 / 30;
+  const c = b + g24.duration;
+  const project = {
+    ...base,
+    assets: [...base.assets, split, g24],
+    markers: [],
+    tracks: [
+      { id: 't-1', kind: 'text', muted: false, hidden: false, clips: [] },
+      { id: 'v-main', kind: 'video', muted: false, hidden: false, clips: [
+        { ...M, id: 'ka', assetId: split.id, start: 0, in: 0, out: a, transform: T },
+        { ...M, id: 'kb', assetId: split.id, start: a, in: a, out: b, transform: T },
+        { ...M, id: 'kc', assetId: g24.id, start: b, in: 0, out: g24.duration, transform: T },
+        { ...M, id: 'kd', assetId: split.id, start: c, in: 3, out: split.duration, speed: 0.9, transform: T },
+      ] },
+      { id: 'a-1', kind: 'audio', muted: false, hidden: false, clips: [] },
+    ],
+  };
+  const out = join(dir, 'cuts.mp4');
+  const result = await runExport(project, 1920, out, [], () => {}).done;
+  check('cut frames export finished', result.type === 'done', result.type === 'error' ? result.message : result.type);
+  if (result.type !== 'done') return;
+  const res = spawnSync('ffmpeg', ['-hide_banner', '-i', out, '-vf', 'blackdetect=d=0:pix_th=0.06', '-an', '-f', 'null', '-'],
+    { encoding: 'utf8' });
+  const blacks = res.stderr.match(/black_start:[\d.]+/g) ?? [];
+  check('no black frame between back-to-back cuts', blacks.length === 0, blacks.join(' '));
+}
+
 const STYLE = { font: 'black', size: 68, color: '#FFFFFF', strokeColor: '#13293D', strokeWidth: 5, background: null,
   align: 'center', highlight: '', highlightColor: '#FFD166', highlightDigits: false };
 
@@ -651,6 +690,7 @@ async function main() {
   await checkDetail(project, dir, f);
   await checkAuto(f, assets);
   await checkDissolve(f, project, dir);
+  await checkCutFrames(f, project, dir);
   await checkKeyframes(project, assets.pic, dir);
 
   if (failures > 0) {

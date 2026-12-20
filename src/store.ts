@@ -545,19 +545,29 @@ export function updateMediaClip(base: Project, clipId: string, update: (c: Clip)
   return updateClip(base, clipId, (c) => (isMediaClip(c) ? update(c) : c));
 }
 
-/** Changes playback speed over the same source range; later clips on the track shift so nothing overlaps or gaps. */
+/**
+ * Changes playback speed over the same source range. A clip that grows pushes only the later clips it runs into, each
+ * just far enough to clear the one before; a clip that shrinks leaves the rest where they are.
+ */
 export function setClipSpeed(base: Project, clipId: string, speed: number): Project {
   const found = findClip(base, clipId);
   if (!found || !isMediaClip(found.clip)) return base;
   const old = found.clip;
-  const oldEnd = clipEnd(old);
   const next = { ...old, speed };
-  const delta = clipEnd(next) - oldEnd;
+  const shifted = new Map<string, number>();
+  let end = clipEnd(next);
+  const later = found.track.clips.filter((c) => c.id !== clipId && c.start >= old.start).sort((a, b) => a.start - b.start);
+  for (const c of later) {
+    if (c.start >= end - 1e-6) break;
+    shifted.set(c.id, end);
+    end += clipDuration(c);
+  }
   return withTrack(base, found.track.id, (t) => ({
     ...t,
     clips: t.clips.map((c) => {
       if (c.id === clipId) return next;
-      return c.start >= oldEnd - 1e-6 ? { ...c, start: c.start + delta } : c;
+      const start = shifted.get(c.id);
+      return start === undefined ? c : { ...c, start };
     }),
   }));
 }

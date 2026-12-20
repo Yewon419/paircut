@@ -260,7 +260,7 @@ try {
   await win.locator('[data-speed="2"]').click();
   const sped = await win.evaluate(() =>
     window.__paircut.state().project.tracks.find((t) => t.id === 'v-main').clips.map((c) => `${c.id}:${c.start}:${c.speed}`).join(' '));
-  check('2x halves c1 and pulls later clips in', sped === 'c1:0:2 c2:1.5:1 c3:3.5:1', sped);
+  check('2x halves c1 and leaves later clips in place', sped === 'c1:0:2 c2:3:1 c3:5:1', sped);
   await win.evaluate(() => window.__paircut.seek(0.5));
   await win.waitForTimeout(200);
   const rate = await win.evaluate(() => window.__paircut.audio('c1'));
@@ -287,6 +287,14 @@ try {
   const undone = await win.evaluate(() =>
     window.__paircut.state().project.tracks.find((t) => t.id === 'v-main').clips.map((c) => `${c.id}:${c.start}:${c.speed}:${c.volume}`).join(' '));
   check('undo restores speed and volume', undone === 'c1:0:1:1 c2:3:1:1 c3:5:1:1', undone);
+  // Slowing down pushes only what it runs into: c2 is hit, c3 sits past the gap and stays.
+  await win.evaluate((p) => window.__paircut.load({ ...p, tracks: p.tracks.map((t) => ({ ...t,
+    clips: t.clips.map((c) => (c.id === 'c3' ? { ...c, start: 9 } : c)) })) }), project);
+  await win.locator('[data-clip="c1"]').click();
+  await win.locator('[data-speed="0.5"]').click();
+  const pushed = await win.evaluate(() =>
+    window.__paircut.state().project.tracks.find((t) => t.id === 'v-main').clips.map((c) => `${c.id}:${c.start}:${c.speed}`).join(' '));
+  check('0.5x pushes only the clips it reaches', pushed === 'c1:0:0.5 c2:6:1 c3:9:1', pushed);
   await win.evaluate((p) => window.__paircut.load({ ...p, tracks: p.tracks.map((t) => ({ ...t,
     clips: t.clips.map((c) => (c.id === 'c1' ? { ...c, speed: 2, fadeIn: 1, fadeOut: 1 } : c)) })) }), project);
   await win.evaluate(() => window.__paircut.seek(1));
@@ -526,8 +534,8 @@ try {
   ] });
   const agentAfter = await snap();
   const added = agentAfter.clips.find((c) => c.text === 'Claude 자막');
-  check('batch applies speed ripple, text, color and seek', !agentDone.isError && byId(agentAfter, 'c1').speed === 2 &&
-    byId(agentAfter, 'c2').start === 1.5 && byId(agentAfter, 'c3').start === 3.5 && byId(agentAfter, 'c2').color.saturation === -0.5 &&
+  check('batch applies speed, text, color and seek', !agentDone.isError && byId(agentAfter, 'c1').speed === 2 &&
+    byId(agentAfter, 'c2').start === 3 && byId(agentAfter, 'c3').start === 5 && byId(agentAfter, 'c2').color.saturation === -0.5 &&
     added?.start === 0.5 && agentAfter.playhead === 1 && agentAfter.past === agentBase.past + 1 && agentDone.text.includes(added?.id), agentDone.text);
   await win.evaluate(() => document.activeElement.blur());
   await win.keyboard.press('Control+z');
